@@ -3,6 +3,7 @@ package com.nexora.banking.funding.controller;
 import com.nexora.banking.funding.dto.request.CreateFundingRequest;
 import com.nexora.banking.funding.dto.response.FundingResponse;
 import com.nexora.banking.funding.service.FundingService;
+import com.nexora.banking.funding.service.FundingVerificationService;
 import com.nexora.banking.user.entity.User;
 
 import jakarta.validation.Valid;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.*;
 public class FundingController {
 
     private final FundingService fundingService;
+    private final FundingVerificationService fundingVerificationService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -51,4 +53,17 @@ public class FundingController {
                 idempotencyKey
         );
     }
+
+    @PostMapping("/{reference}/verify")
+	public FundingResponse verifyFunding(
+			@AuthenticationPrincipal User currentUser,
+			@PathVariable
+			@NotBlank(message = "Funding reference is required")
+			String reference
+	) {
+		return fundingVerificationService.verifyFunding(
+				currentUser,
+				reference
+		);
+	}
 }

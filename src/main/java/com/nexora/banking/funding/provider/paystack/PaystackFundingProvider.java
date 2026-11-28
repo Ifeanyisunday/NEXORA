@@ -108,6 +108,33 @@ public class PaystackFundingProvider implements FundingProviderClient {
         );
     }
 
+    public PaystackVerifyResponse verify(String reference) {
+		validateReference(reference);
+		PaystackVerifyResponse response =
+				paystackRestClient.get()
+						.uri("/transaction/verify/{reference}", reference)
+						.retrieve()
+						.body(PaystackVerifyResponse.class);
+		if (response == null) {
+			throw new IllegalStateException(
+					"Paystack returned an empty verification response."
+			);
+		}
+
+		if (!response.status()) {
+			throw new IllegalStateException(
+					"Paystack could not verify the transaction."
+			);
+		}
+		if (response.data() == null) {
+			throw new IllegalStateException(
+					"Paystack returned an incomplete verification response."
+			);
+		}
+		return response;
+	}
+	
+
     private long convertToMinorUnits(
             BigDecimal amount,
             Currency currency

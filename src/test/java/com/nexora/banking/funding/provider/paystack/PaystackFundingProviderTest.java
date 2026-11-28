@@ -280,4 +280,145 @@ class PaystackFundingProviderTest {
                 .provider(FundingProvider.PAYSTACK)
                 .build();
     }
+
+
+    @Test
+	void shouldVerifyPaystackTransactionSuccessfully() {
+
+		mockServer.expect(
+				requestTo(
+						BASE_URL
+								+ "/transaction/verify/FND-TEST-001"
+				)
+		)
+				.andExpect(method(HttpMethod.GET))
+				.andRespond(withSuccess(
+						"""
+						{
+						"status": true,
+						"message": "Verification successful",
+						"data": {
+							"status": "success",
+							"reference": "FND-TEST-001",
+							"amount": 5000000,
+							"currency": "NGN",
+							"gateway_response": "Approved"
+						}
+						}
+						""",
+						MediaType.APPLICATION_JSON
+				));
+
+		PaystackVerifyResponse response =
+				provider.verify("FND-TEST-001");
+
+		assertTrue(response.status());
+
+		assertEquals(
+				"success",
+				response.data().status()
+		);
+
+		assertEquals(
+				"FND-TEST-001",
+				response.data().reference()
+		);
+
+		assertEquals(
+				5000000L,
+				response.data().amount()
+		);
+
+		assertEquals(
+				"NGN",
+				response.data().currency()
+		);
+
+		assertEquals(
+				"Approved",
+				response.data().gatewayResponse()
+		);
+
+		mockServer.verify();
+	}
+
+	@Test
+	void shouldReturnPendingTransactionWithoutTreatingItAsSuccessful() {
+
+		mockServer.expect(
+				requestTo(
+						BASE_URL
+								+ "/transaction/verify/FND-TEST-001"
+				)
+		)
+				.andExpect(method(HttpMethod.GET))
+				.andRespond(withSuccess(
+						"""
+						{
+						"status": true,
+						"message": "Verification successful",
+						"data": {
+							"status": "pending",
+							"reference": "FND-TEST-001",
+							"amount": 5000000,
+							"currency": "NGN",
+							"gateway_response": "Pending"
+						}
+						}
+						""",
+						MediaType.APPLICATION_JSON
+				));
+
+		PaystackVerifyResponse response =
+				provider.verify("FND-TEST-001");
+
+		assertTrue(response.status());
+
+		assertEquals(
+				"pending",
+				response.data().status()
+		);
+
+		mockServer.verify();
+	}
+
+	@Test
+	void shouldRejectVerificationWhenPaystackApiStatusIsFalse() {
+
+		mockServer.expect(
+				requestTo(
+						BASE_URL
+								+ "/transaction/verify/FND-TEST-001"
+				)
+		)
+				.andExpect(method(HttpMethod.GET))
+				.andRespond(withSuccess(
+						"""
+						{
+						"status": false,
+						"message": "Transaction not found",
+						"data": null
+						}
+						""",
+						MediaType.APPLICATION_JSON
+				));
+
+		assertThrows(
+				IllegalStateException.class,
+				() -> provider.verify("FND-TEST-001")
+		);
+
+		mockServer.verify();
+	}
+
+	@Test
+	void shouldRejectInvalidReferenceBeforeCallingPaystack() {
+
+		assertThrows(
+				IllegalArgumentException.class,
+				() -> provider.verify("invalid reference!")
+		);
+
+		mockServer.verify();
+	}
 }
