@@ -13,12 +13,18 @@ import com.nexora.banking.user.entity.User;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.stereotype.Service;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import java.math.RoundingMode;
 import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
+@ConditionalOnProperty(
+        prefix = "paystack",
+        name = "enabled",
+        havingValue = "true"
+)
 public class FundingVerificationServiceImpl
         implements FundingVerificationService {
 

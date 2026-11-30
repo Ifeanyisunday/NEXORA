@@ -12,7 +12,9 @@ import jakarta.validation.constraints.Size;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -24,7 +26,8 @@ import org.springframework.web.bind.annotation.*;
 public class FundingController {
 
     private final FundingService fundingService;
-    private final FundingVerificationService fundingVerificationService;
+    private final ObjectProvider<FundingVerificationService>
+                fundingVerificationServiceProvider;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -61,9 +64,16 @@ public class FundingController {
 			@NotBlank(message = "Funding reference is required")
 			String reference
 	) {
-		return fundingVerificationService.verifyFunding(
-				currentUser,
-				reference
-		);
+		FundingVerificationService verificationService =
+				fundingVerificationServiceProvider.getIfAvailable();
+
+		if (verificationService == null) {
+			throw new ResponseStatusException(
+					HttpStatus.SERVICE_UNAVAILABLE,
+					"Paystack funding is not enabled."
+			);
+		}
+
+		return verificationService.verifyFunding(currentUser, reference);
 	}
 }

@@ -9,6 +9,7 @@ import com.nexora.banking.funding.enums.FundingMethod;
 import com.nexora.banking.funding.enums.FundingProvider;
 import com.nexora.banking.funding.enums.FundingStatus;
 import com.nexora.banking.funding.service.FundingService;
+import com.nexora.banking.funding.service.FundingVerificationService;
 import com.nexora.banking.user.entity.User;
 import com.nexora.banking.user.repository.UserRepository;
 import com.nexora.banking.wallet.enums.Currency;
@@ -56,6 +57,9 @@ class FundingControllerIntegrationTest {
 
     @MockitoBean
     private FundingService fundingService;
+
+    @MockitoBean
+    private FundingVerificationService fundingVerificationService;
 
     private User testUser;
     private String jwtToken;
@@ -299,5 +303,72 @@ class FundingControllerIntegrationTest {
                 .andExpect(status().isBadRequest());
 
         verifyNoInteractions(fundingService);
+    }
+
+    @Test
+    void verifyFunding_shouldReturnFundingForAuthenticatedUser()
+            throws Exception {
+
+        String reference = "FND-VERIFY-123";
+
+        FundingResponse response = new FundingResponse(
+                UUID.randomUUID(),
+                reference,
+                new BigDecimal("500.00"),
+                Currency.NGN,
+                FundingMethod.CARD,
+                FundingProvider.PAYSTACK,
+                FundingStatus.COMPLETED,
+                "PAYSTACK-123",
+                null,
+                Instant.now(),
+                Instant.now()
+        );
+
+        when(fundingVerificationService.verifyFunding(
+                any(User.class),
+                eq(reference)
+        )).thenReturn(response);
+
+        mockMvc.perform(post(FUNDING_URL + "/" + reference + "/verify")
+                        .header("Authorization", "Bearer " + jwtToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reference").value(reference))
+                .andExpect(jsonPath("$.amount").value(500.00))
+                .andExpect(jsonPath("$.currency").value("NGN"))
+                .andExpect(jsonPath("$.provider").value("PAYSTACK"))
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+
+        verify(fundingVerificationService, times(1))
+                .verifyFunding(any(User.class), eq(reference));
+    }
+
+    @Test
+    void verifyFunding_shouldRejectUnauthenticatedRequest()
+            throws Exception {
+
+        mockMvc.perform(post(FUNDING_URL + "/FND-VERIFY-123/verify"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(fundingVerificationService);
+    }
+
+    @Test
+    void verifyFunding_shouldNotAcceptClientSuppliedPaymentSuccess()
+            throws Exception {
+
+        mockMvc.perform(post(FUNDING_URL + "/FND-VERIFY-123/verify")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "successful": true,
+                                    "amount": 1000000,
+                                    "status": "success"
+                                }
+                                """))
+                .andExpect(status().isOk());
+        verify(fundingVerificationService, times(1))
+                .verifyFunding(any(User.class), eq("FND-VERIFY-123"));
     }
 }
