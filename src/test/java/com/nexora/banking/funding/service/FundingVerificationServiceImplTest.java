@@ -6,8 +6,6 @@ import com.nexora.banking.funding.entity.Funding;
 import com.nexora.banking.funding.enums.FundingMethod;
 import com.nexora.banking.funding.enums.FundingProvider;
 import com.nexora.banking.funding.enums.FundingStatus;
-import com.nexora.banking.funding.provider.paystack.PaystackFundingProvider;
-import com.nexora.banking.funding.provider.paystack.PaystackVerifyResponse;
 import com.nexora.banking.funding.repository.FundingRepository;
 import com.nexora.banking.user.entity.User;
 import com.nexora.banking.wallet.enums.Currency;
@@ -36,10 +34,7 @@ class FundingVerificationServiceImplTest {
     private FundingRepository fundingRepository;
 
     @Mock
-    private PaystackFundingProvider paystackFundingProvider;
-
-    @Mock
-    private FundingConfirmationService fundingConfirmationService;
+    private PaystackFundingReconciliationService reconciliationService;
 
     @InjectMocks
     private FundingVerificationServiceImpl fundingVerificationService;
@@ -47,7 +42,6 @@ class FundingVerificationServiceImplTest {
     private User user;
     private Funding funding;
     private String fundingReference;
-    private String providerReference;
 
     @BeforeEach
     void setUp() {
@@ -56,7 +50,6 @@ class FundingVerificationServiceImplTest {
         user.setId(UUID.randomUUID());
 
         fundingReference = "FND-" + UUID.randomUUID();
-        providerReference = fundingReference;
 
         funding = Funding.builder()
                 .user(user)
@@ -65,7 +58,7 @@ class FundingVerificationServiceImplTest {
                 .reference(fundingReference)
                 .status(FundingStatus.PROCESSING)
                 .provider(FundingProvider.PAYSTACK)
-                .providerReference(providerReference)
+                .providerReference(fundingReference)
                 .method(FundingMethod.CARD)
                 .build();
 
@@ -73,24 +66,15 @@ class FundingVerificationServiceImplTest {
     }
 
     @Test
-    void verifyFunding_shouldConfirmSuccessfulPayment() {
+    void verifyFunding_shouldDelegateToReconciliationService() {
 
-        PaystackVerifyResponse response = successfulResponse();
-
-        FundingResponse completedResponse = mock(FundingResponse.class);
+        FundingResponse expectedResponse = mock(FundingResponse.class);
 
         when(fundingRepository.findByReference(fundingReference))
                 .thenReturn(Optional.of(funding));
 
-        when(paystackFundingProvider.verify(providerReference))
-                .thenReturn(response);
-
-        when(fundingConfirmationService.confirmFunding(
-                fundingReference,
-                FundingProvider.PAYSTACK,
-                providerReference,
-                true
-        )).thenReturn(completedResponse);
+        when(reconciliationService.reconcile(fundingReference))
+                .thenReturn(expectedResponse);
 
         FundingResponse result =
                 fundingVerificationService.verifyFunding(
@@ -98,59 +82,13 @@ class FundingVerificationServiceImplTest {
                         fundingReference
                 );
 
-        assertThat(result).isEqualTo(completedResponse);
+        assertThat(result).isEqualTo(expectedResponse);
 
-        verify(paystackFundingProvider).verify(providerReference);
-
-        verify(fundingConfirmationService).confirmFunding(
-                fundingReference,
-                FundingProvider.PAYSTACK,
-                providerReference,
-                true
-        );
+        verify(reconciliationService).reconcile(fundingReference);
     }
 
     @Test
-    void verifyFunding_shouldNotConfirmPendingPayment() {
-
-        PaystackVerifyResponse response = new PaystackVerifyResponse(
-                true,
-                "Verification successful",
-                new PaystackVerifyResponse.Data(
-                        "pending",
-                        providerReference,
-                        50000,
-                        "NGN",
-                        "Pending"
-                )
-        );
-
-        when(fundingRepository.findByReference(fundingReference))
-                .thenReturn(Optional.of(funding));
-
-        when(paystackFundingProvider.verify(providerReference))
-                .thenReturn(response);
-
-        FundingResponse result =
-                fundingVerificationService.verifyFunding(
-                        user,
-                        fundingReference
-                );
-
-        assertThat(result.status())
-                .isEqualTo(FundingStatus.PROCESSING);
-
-        verify(fundingConfirmationService, never())
-                .confirmFunding(
-                        anyString(),
-                        any(),
-                        anyString(),
-                        anyBoolean()
-                );
-    }
-
-    @Test
-    void verifyFunding_shouldRejectWrongOwnerBeforeCallingPaystack() {
+    void verifyFunding_shouldRejectWrongOwnerBeforeReconciliation() {
 
         User anotherUser = new User();
         anotherUser.setId(UUID.randomUUID());
@@ -167,182 +105,7 @@ class FundingVerificationServiceImplTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Funding not found.");
 
-        verifyNoInteractions(paystackFundingProvider);
-        verifyNoInteractions(fundingConfirmationService);
-    }
-
-    @Test
-    void verifyFunding_shouldRejectWrongProvider() {
-
-        funding = Funding.builder()
-                .user(user)
-                .amount(new BigDecimal("500.00"))
-                .currency(Currency.NGN)
-                .reference(fundingReference)
-                .status(FundingStatus.PROCESSING)
-                .provider(FundingProvider.MOCK)
-                .providerReference(providerReference)
-                .method(FundingMethod.CARD)
-                .build();
-
-        when(fundingRepository.findByReference(fundingReference))
-                .thenReturn(Optional.of(funding));
-
-        assertThatThrownBy(
-                () -> fundingVerificationService.verifyFunding(
-                        user,
-                        fundingReference
-                )
-        )
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Funding does not belong to Paystack.");
-
-        verifyNoInteractions(paystackFundingProvider);
-        verifyNoInteractions(fundingConfirmationService);
-    }
-
-    @Test
-    void verifyFunding_shouldRejectMismatchedAmount() {
-
-        PaystackVerifyResponse response = new PaystackVerifyResponse(
-                true,
-                "Verification successful",
-                new PaystackVerifyResponse.Data(
-                        "success",
-                        providerReference,
-                        100000,
-                        "NGN",
-                        "Approved"
-                )
-        );
-
-        when(fundingRepository.findByReference(fundingReference))
-                .thenReturn(Optional.of(funding));
-
-        when(paystackFundingProvider.verify(providerReference))
-                .thenReturn(response);
-
-        assertThatThrownBy(
-                () -> fundingVerificationService.verifyFunding(
-                        user,
-                        fundingReference
-                )
-        )
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage(
-                        "Paystack transaction amount does not match funding."
-                );
-
-        verify(fundingConfirmationService, never())
-                .confirmFunding(
-                        anyString(),
-                        any(),
-                        anyString(),
-                        anyBoolean()
-                );
-    }
-
-    @Test
-    void verifyFunding_shouldRejectMismatchedCurrency() {
-
-        PaystackVerifyResponse response = new PaystackVerifyResponse(
-                true,
-                "Verification successful",
-                new PaystackVerifyResponse.Data(
-                        "success",
-                        providerReference,
-                        50000,
-                        "USD",
-                        "Approved"
-                )
-        );
-
-        when(fundingRepository.findByReference(fundingReference))
-                .thenReturn(Optional.of(funding));
-
-        when(paystackFundingProvider.verify(providerReference))
-                .thenReturn(response);
-
-        assertThatThrownBy(
-                () -> fundingVerificationService.verifyFunding(
-                        user,
-                        fundingReference
-                )
-        )
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage(
-                        "Paystack transaction currency does not match funding."
-                );
-
-        verify(fundingConfirmationService, never())
-                .confirmFunding(
-                        anyString(),
-                        any(),
-                        anyString(),
-                        anyBoolean()
-                );
-    }
-
-    @Test
-    void verifyFunding_shouldRejectMismatchedReference() {
-
-        PaystackVerifyResponse response = new PaystackVerifyResponse(
-                true,
-                "Verification successful",
-                new PaystackVerifyResponse.Data(
-                        "success",
-                        "ANOTHER-REFERENCE",
-                        50000,
-                        "NGN",
-                        "Approved"
-                )
-        );
-
-        when(fundingRepository.findByReference(fundingReference))
-                .thenReturn(Optional.of(funding));
-
-        when(paystackFundingProvider.verify(providerReference))
-                .thenReturn(response);
-
-        assertThatThrownBy(
-                () -> fundingVerificationService.verifyFunding(
-                        user,
-                        fundingReference
-                )
-        )
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage(
-                        "Paystack transaction reference does not match funding."
-                );
-
-        verify(fundingConfirmationService, never())
-                .confirmFunding(
-                        anyString(),
-                        any(),
-                        anyString(),
-                        anyBoolean()
-                );
-    }
-
-    @Test
-    void verifyFunding_shouldReturnCompletedFundingWithoutCallingPaystack() {
-
-        funding.markCompleted(Instant.now());
-
-        when(fundingRepository.findByReference(fundingReference))
-                .thenReturn(Optional.of(funding));
-
-        FundingResponse result =
-                fundingVerificationService.verifyFunding(
-                        user,
-                        fundingReference
-                );
-
-        assertThat(result.status())
-                .isEqualTo(FundingStatus.COMPLETED);
-
-        verifyNoInteractions(paystackFundingProvider);
-        verifyNoInteractions(fundingConfirmationService);
+        verifyNoInteractions(reconciliationService);
     }
 
     @Test
@@ -360,17 +123,66 @@ class FundingVerificationServiceImplTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Funding not found.");
 
-        verifyNoInteractions(paystackFundingProvider);
-        verifyNoInteractions(fundingConfirmationService);
+        verifyNoInteractions(reconciliationService);
     }
 
     @Test
-    void verifyFunding_shouldPropagatePaystackFailureWithoutConfirming() {
+    void verifyFunding_shouldRejectNullUser() {
+
+        assertThatThrownBy(
+                () -> fundingVerificationService.verifyFunding(
+                        null,
+                        fundingReference
+                )
+        )
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Authenticated user is required.");
+
+        verifyNoInteractions(fundingRepository);
+        verifyNoInteractions(reconciliationService);
+    }
+
+    @Test
+    void verifyFunding_shouldRejectUserWithoutId() {
+
+        User invalidUser = new User();
+
+        assertThatThrownBy(
+                () -> fundingVerificationService.verifyFunding(
+                        invalidUser,
+                        fundingReference
+                )
+        )
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Authenticated user is required.");
+
+        verifyNoInteractions(fundingRepository);
+        verifyNoInteractions(reconciliationService);
+    }
+
+    @Test
+    void verifyFunding_shouldRejectBlankReference() {
+
+        assertThatThrownBy(
+                () -> fundingVerificationService.verifyFunding(
+                        user,
+                        " "
+                )
+        )
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Funding reference is required.");
+
+        verifyNoInteractions(fundingRepository);
+        verifyNoInteractions(reconciliationService);
+    }
+
+    @Test
+    void verifyFunding_shouldPropagateReconciliationFailure() {
 
         when(fundingRepository.findByReference(fundingReference))
                 .thenReturn(Optional.of(funding));
 
-        when(paystackFundingProvider.verify(providerReference))
+        when(reconciliationService.reconcile(fundingReference))
                 .thenThrow(new IllegalStateException(
                         "Paystack verification failed."
                 ));
@@ -384,27 +196,66 @@ class FundingVerificationServiceImplTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Paystack verification failed.");
 
-        verify(fundingConfirmationService, never())
-                .confirmFunding(
-                        anyString(),
-                        any(),
-                        anyString(),
-                        anyBoolean()
-                );
+        verify(reconciliationService).reconcile(fundingReference);
     }
 
-    private PaystackVerifyResponse successfulResponse() {
+    @Test
+    void verifyFunding_shouldNotReconcileAnotherProviderFunding() {
 
-        return new PaystackVerifyResponse(
-                true,
-                "Verification successful",
-                new PaystackVerifyResponse.Data(
-                        "success",
-                        providerReference,
-                        50000,
-                        "NGN",
-                        "Approved"
+        Funding mockFunding = Funding.builder()
+                .user(user)
+                .amount(new BigDecimal("500.00"))
+                .currency(Currency.NGN)
+                .reference(fundingReference)
+                .status(FundingStatus.PROCESSING)
+                .provider(FundingProvider.MOCK)
+                .providerReference(fundingReference)
+                .method(FundingMethod.CARD)
+                .build();
+
+        when(fundingRepository.findByReference(fundingReference))
+                .thenReturn(Optional.of(mockFunding));
+
+        // The ownership service delegates provider validation to
+        // the reconciliation service. It does not validate providers itself.
+        when(reconciliationService.reconcile(fundingReference))
+                .thenThrow(new IllegalArgumentException(
+                        "Funding does not belong to Paystack."
+                ));
+
+        assertThatThrownBy(
+                () -> fundingVerificationService.verifyFunding(
+                        user,
+                        fundingReference
                 )
-        );
+        )
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Funding does not belong to Paystack.");
+
+        verify(reconciliationService).reconcile(fundingReference);
+    }
+
+    @Test
+    void verifyFunding_shouldDelegateAlreadyCompletedFunding() {
+
+        funding.markCompleted(Instant.now());
+
+        when(fundingRepository.findByReference(fundingReference))
+                .thenReturn(Optional.of(funding));
+
+        FundingResponse expectedResponse = mock(FundingResponse.class);
+
+        when(reconciliationService.reconcile(fundingReference))
+                .thenReturn(expectedResponse);
+
+        FundingResponse result =
+                fundingVerificationService.verifyFunding(
+                        user,
+                        fundingReference
+                );
+
+        assertThat(result).isEqualTo(expectedResponse);
+
+        verify(reconciliationService).reconcile(fundingReference);
     }
 }

@@ -10,6 +10,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.http.HttpMethod;
 
 import com.nexora.banking.auth.jwt.JwtAccessDeniedHandler;
 import com.nexora.banking.auth.jwt.JwtAuthenticationEntryPoint;
@@ -61,6 +62,12 @@ public class SecurityConfig {
                                 "/v3/api-docs/**"
 
                         ).permitAll()
+
+                        .requestMatchers(
+								HttpMethod.POST,
+								"/api/v1/fundings/paystack/webhook"
+						).permitAll()
+						
                         .anyRequest().authenticated()
                 );
 
