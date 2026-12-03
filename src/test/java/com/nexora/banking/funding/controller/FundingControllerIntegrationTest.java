@@ -8,6 +8,7 @@ import com.nexora.banking.funding.dto.response.FundingResponse;
 import com.nexora.banking.funding.enums.FundingMethod;
 import com.nexora.banking.funding.enums.FundingProvider;
 import com.nexora.banking.funding.enums.FundingStatus;
+import com.nexora.banking.funding.provider.paystack.PaystackWebhookService;
 import com.nexora.banking.funding.service.FundingService;
 import com.nexora.banking.funding.service.FundingVerificationService;
 import com.nexora.banking.user.entity.User;
@@ -20,10 +21,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -43,6 +46,9 @@ class FundingControllerIntegrationTest {
 
     private static final String FUNDING_URL = "/api/v1/fundings";
 
+    private static final String PAYSTACK_WEBHOOK_URL =
+            FUNDING_URL + "/paystack/webhook";
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -60,6 +66,9 @@ class FundingControllerIntegrationTest {
 
     @MockitoBean
     private FundingVerificationService fundingVerificationService;
+
+    @MockitoBean
+    private PaystackWebhookService paystackWebhookService;
 
     private User testUser;
     private String jwtToken;
@@ -91,7 +100,7 @@ class FundingControllerIntegrationTest {
                 FundingProvider.PAYSTACK,
                 FundingStatus.PROCESSING,
                 "PAYSTACK-123",
-                null, // authorizationUrl
+                null,
                 Instant.now(),
                 null
         );
@@ -368,7 +377,83 @@ class FundingControllerIntegrationTest {
                                 }
                                 """))
                 .andExpect(status().isOk());
+
         verify(fundingVerificationService, times(1))
                 .verifyFunding(any(User.class), eq("FND-VERIFY-123"));
+    }
+
+    @Test
+    void paystackWebhook_shouldAcceptUnauthenticatedRequest()
+            throws Exception {
+
+        String rawBody = """
+                {
+                    "event": "charge.success",
+                    "data": {
+                        "reference": "PAYSTACK-123"
+                    }
+                }
+                """;
+
+        String signature = "test-signature";
+
+        mockMvc.perform(post(PAYSTACK_WEBHOOK_URL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("x-paystack-signature", signature)
+                        .content(rawBody))
+                .andExpect(status().isOk());
+
+        verify(paystackWebhookService, times(1))
+                .handleWebhook(rawBody, signature);
+    }
+
+    @Test
+    void paystackWebhook_shouldReturnUnauthorizedWhenServiceRejectsSignature()
+            throws Exception {
+
+        String rawBody = """
+                {"event":"charge.success","data":{"reference":"PAYSTACK-123"}}
+                """;
+
+        String signature = "invalid-signature";
+
+        doThrow(new ResponseStatusException(
+                HttpStatus.UNAUTHORIZED,
+                "Invalid Paystack webhook signature."
+        )).when(paystackWebhookService)
+                .handleWebhook(rawBody, signature);
+
+        mockMvc.perform(post(PAYSTACK_WEBHOOK_URL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("x-paystack-signature", signature)
+                        .content(rawBody))
+                .andExpect(status().isUnauthorized());
+
+        verify(paystackWebhookService)
+                .handleWebhook(rawBody, signature);
+    }
+
+    @Test
+    void paystackWebhook_shouldReturnBadRequestWhenServiceRejectsPayload()
+            throws Exception {
+
+        String rawBody = "{invalid-json";
+
+        String signature = "valid-signature";
+
+        doThrow(new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Invalid Paystack webhook payload."
+        )).when(paystackWebhookService)
+                .handleWebhook(rawBody, signature);
+
+        mockMvc.perform(post(PAYSTACK_WEBHOOK_URL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("x-paystack-signature", signature)
+                        .content(rawBody))
+                .andExpect(status().isBadRequest());
+
+        verify(paystackWebhookService)
+                .handleWebhook(rawBody, signature);
     }
 }
