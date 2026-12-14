@@ -49,14 +49,17 @@ class StatementServiceImplTest {
     private User user;
     private Wallet wallet;
 
+    private UUID userId;
     private UUID walletId;
 
     @BeforeEach
     void setUp() {
 
+        userId = UUID.randomUUID();
         walletId = UUID.randomUUID();
 
         user = new User();
+        user.setId(userId);
         user.setEmail("customer@example.com");
 
         wallet = Wallet.builder()
@@ -66,6 +69,8 @@ class StatementServiceImplTest {
                 .currency(Currency.NGN)
                 .status(WalletStatus.ACTIVE)
                 .build();
+
+        wallet.setId(walletId);
 
         statementService = new StatementServiceImpl(
                 walletRepository,
@@ -84,18 +89,18 @@ class StatementServiceImplTest {
         LocalDate from = LocalDate.of(2026, 1, 1);
         LocalDate to = LocalDate.of(2026, 1, 31);
 
-        when(walletRepository.findByUserId(user.getId()))
+        when(walletRepository.findByUserId(userId))
                 .thenReturn(Optional.of(wallet));
 
         when(transactionRepository.findForStatement(
-                any(UUID.class),
+                eq(walletId),
                 any(Instant.class),
                 any(Instant.class)
         )).thenReturn(List.of());
 
         when(transactionRepository
                 .findFirstByWalletIdAndCreatedAtLessThanOrderByCreatedAtDescIdDesc(
-                        any(UUID.class),
+                        eq(walletId),
                         any(Instant.class)
                 )).thenReturn(Optional.empty());
 
@@ -113,6 +118,12 @@ class StatementServiceImplTest {
         );
 
         assertTrue(response.transactions().isEmpty());
+
+        verify(transactionRepository).findForStatement(
+                eq(walletId),
+                any(Instant.class),
+                any(Instant.class)
+        );
     }
 
     @Test
@@ -126,18 +137,18 @@ class StatementServiceImplTest {
                 .balanceAfter(new BigDecimal("15000.00"))
                 .build();
 
-        when(walletRepository.findByUserId(user.getId()))
+        when(walletRepository.findByUserId(userId))
                 .thenReturn(Optional.of(wallet));
 
         when(transactionRepository.findForStatement(
-                any(UUID.class),
+                eq(walletId),
                 any(Instant.class),
                 any(Instant.class)
         )).thenReturn(List.of());
 
         when(transactionRepository
                 .findFirstByWalletIdAndCreatedAtLessThanOrderByCreatedAtDescIdDesc(
-                        any(UUID.class),
+                        eq(walletId),
                         any(Instant.class)
                 )).thenReturn(Optional.of(previousTransaction));
 
@@ -174,6 +185,8 @@ class StatementServiceImplTest {
                 .description("Deposit")
                 .build();
 
+        credit.setCreatedAt(Instant.parse("2026-03-10T10:00:00Z"));
+
         Transaction debit = Transaction.builder()
                 .type(TransactionType.DEBIT)
                 .amount(new BigDecimal("2000.00"))
@@ -183,18 +196,20 @@ class StatementServiceImplTest {
                 .description("Withdrawal")
                 .build();
 
-        when(walletRepository.findByUserId(user.getId()))
+        debit.setCreatedAt(Instant.parse("2026-03-15T10:00:00Z"));
+
+        when(walletRepository.findByUserId(userId))
                 .thenReturn(Optional.of(wallet));
 
         when(transactionRepository.findForStatement(
-                any(UUID.class),
+                eq(walletId),
                 any(Instant.class),
                 any(Instant.class)
         )).thenReturn(List.of(credit, debit));
 
         when(transactionRepository
                 .findFirstByWalletIdAndCreatedAtLessThanOrderByCreatedAtDescIdDesc(
-                        any(UUID.class),
+                        eq(walletId),
                         any(Instant.class)
                 )).thenReturn(Optional.empty());
 
@@ -235,7 +250,7 @@ class StatementServiceImplTest {
     @Test
     void shouldThrowWhenWalletDoesNotExist() {
 
-        when(walletRepository.findByUserId(user.getId()))
+        when(walletRepository.findByUserId(userId))
                 .thenReturn(Optional.empty());
 
         assertThrows(

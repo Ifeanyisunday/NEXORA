@@ -1,3 +1,4 @@
+
 package com.nexora.banking.statement.service;
 
 import com.nexora.banking.wallet.exceptions.WalletNotFoundException;
@@ -15,7 +16,9 @@ import com.nexora.banking.transaction.repository.TransactionRepository;
 import com.nexora.banking.user.entity.User;
 import com.nexora.banking.wallet.entity.Wallet;
 import com.nexora.banking.wallet.repository.WalletRepository;
+
 import lombok.RequiredArgsConstructor;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,7 +50,7 @@ public class StatementServiceImpl implements StatementService {
     ) {
 
         statementDateValidator.validate(from, to);
-        
+
         Wallet wallet = walletRepository
                 .findByUserId(user.getId())
                 .orElseThrow(
@@ -57,20 +60,13 @@ public class StatementServiceImpl implements StatementService {
                 );
 
         /*
-         * Convert the requested calendar dates into UTC
-         * boundaries.
+         * Convert requested calendar dates into UTC boundaries.
          *
-         * Example:
-         *
-         * from = 2026-09-01
-         * to   = 2026-09-05
-         *
-         * startDate = 2026-09-01T00:00:00Z
-         * endDate   = 2026-09-06T00:00:00Z
-         *
-         * The statement interval is:
-         *
+         * The interval is half-open:
          * [startDate, endDate)
+         *
+         * This includes every transaction on the final day
+         * without including midnight of the following day.
          */
         Instant startDate = from
                 .atStartOfDay()
@@ -82,8 +78,7 @@ public class StatementServiceImpl implements StatementService {
                 .toInstant(ZoneOffset.UTC);
 
         /*
-         * Find all transactions belonging to the
-         * requested statement period.
+         * Fetch transactions within the requested period.
          */
         List<Transaction> transactions =
                 transactionRepository.findForStatement(
@@ -91,14 +86,13 @@ public class StatementServiceImpl implements StatementService {
                         startDate,
                         endDate
                 );
-	transactions.forEach(transactionBalanceValidator::validate);
+
+        transactions.forEach(transactionBalanceValidator::validate);
 
         /*
-         * Find the most recent transaction BEFORE
-         * the statement period.
+         * Find the most recent transaction before the period.
          *
-         * Its balanceAfter represents the opening
-         * balance of the statement.
+         * Its balanceAfter represents the opening balance.
          */
         Transaction previousTransaction =
                 transactionRepository
@@ -111,29 +105,32 @@ public class StatementServiceImpl implements StatementService {
         BigDecimal openingBalance;
 
         if (previousTransaction != null) {
-            openingBalance =
-                    previousTransaction.getBalanceAfter();
+
+            openingBalance = previousTransaction.getBalanceAfter();
+
         } else if (!transactions.isEmpty()) {
+
             /*
-             * There is no transaction before the statement,
-             * so the first transaction's balanceBefore is
-             * the opening balance.
+             * No earlier transaction exists.
+             * Use the first transaction's balanceBefore.
              */
             openingBalance =
                     transactions.get(0).getBalanceBefore();
+
         } else {
+
             /*
-             * No transaction exists before or during the
-             * statement period.
+             * No transactions exist before or during this period.
              *
-             * The wallet has no ledger history from which
-             * to reconstruct an earlier balance.
+             * Nexora wallets start at zero, and wallet balance
+             * changes are recorded in the transaction ledger.
              *
-             * In this situation the wallet's current balance
-             * is the only available balance.
+             * Therefore, the historical balance is zero.
+             *
+             * Never use wallet.getBalance() here because that
+             * represents the current balance, not the historical one.
              */
-            openingBalance =
-                    wallet.getBalance();
+            openingBalance = BigDecimal.ZERO;
         }
 
         statementOpeningBalanceValidator.validate(
@@ -144,15 +141,10 @@ public class StatementServiceImpl implements StatementService {
         );
 
         /*
-         * Closing balance.
+         * Calculate the closing balance.
          *
-         * If transactions occurred during the period,
-         * the last transaction's balanceAfter is the
-         * historical closing balance.
-         *
-         * If no transactions occurred, the balance did
-         * not change during the period, so closing equals
-         * opening.
+         * If transactions occurred, use the final transaction's
+         * balanceAfter. Otherwise, the balance remains unchanged.
          */
         BigDecimal closingBalance;
 
@@ -175,27 +167,34 @@ public class StatementServiceImpl implements StatementService {
         BigDecimal totalDebits = BigDecimal.ZERO;
 
         for (Transaction transaction : transactions) {
+
             if (transaction.getType() == TransactionType.CREDIT) {
-                totalCredits =
-                        totalCredits.add(
-                                transaction.getAmount()
-                        );
+
+                totalCredits = totalCredits.add(
+                        transaction.getAmount()
+                );
+
             } else if (
-                    transaction.getType()
-                            == TransactionType.DEBIT
+                    transaction.getType() == TransactionType.DEBIT
             ) {
-                totalDebits =
-                        totalDebits.add(
-                                transaction.getAmount()
-                        );
+
+                totalDebits = totalDebits.add(
+                        transaction.getAmount()
+                );
             }
         }
 
+        /*
+         * Verify that consecutive transactions form a
+         * continuous ledger balance history.
+         */
         statementLedgerContinuityValidator.validate(transactions);
 
-        /*  Validate statement integrity. This ensures that the opening balance, 
-        total credits, total debits, and closing balance are consistent with each other. 
-        If they are not, an exception will be thrown. */
+        /*
+         * Verify:
+         *
+         * opening balance + credits - debits = closing balance
+         */
         statementIntegrityValidator.validate(
                 openingBalance,
                 totalCredits,
@@ -203,28 +202,31 @@ public class StatementServiceImpl implements StatementService {
                 closingBalance
         );
 
-        
         /*
          * Convert ledger transactions into statement rows.
          */
         List<StatementItemResponse> items =
                 transactions.stream()
                         .map(transaction -> {
+
                             BigDecimal debit = BigDecimal.ZERO;
                             BigDecimal credit = BigDecimal.ZERO;
+
                             if (
                                     transaction.getType()
                                             == TransactionType.DEBIT
                             ) {
-                                debit =
-                                        transaction.getAmount();
+
+                                debit = transaction.getAmount();
+
                             } else if (
                                     transaction.getType()
                                             == TransactionType.CREDIT
                             ) {
-                                credit =
-                                        transaction.getAmount();
+
+                                credit = transaction.getAmount();
                             }
+
                             return new StatementItemResponse(
                                     transaction.getCreatedAt(),
                                     transaction.getReference(),
